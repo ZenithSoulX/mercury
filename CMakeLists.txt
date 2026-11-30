@@ -98,6 +98,7 @@ target_link_libraries(validate_replay PRIVATE mercury)
 
 add_executable(benchmark_replay experiments/benchmark_replay.cpp)
 target_link_libraries(benchmark_replay PRIVATE mercury)
+target_compile_options(benchmark_replay PRIVATE -O3 -g -fno-omit-frame-pointer -DNDEBUG)
 
 add_executable(latency_report tools/latency_report.cpp tools/latency_stats.cpp)
 target_link_libraries(latency_report PRIVATE mercury)
