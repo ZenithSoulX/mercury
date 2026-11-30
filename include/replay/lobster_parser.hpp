@@ -13,5 +13,6 @@ namespace mercury {
         
         private :
             std::ifstream file_;
+            std::string line_buffer_;
     };
 }
