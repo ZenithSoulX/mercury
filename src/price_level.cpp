@@ -57,8 +57,7 @@ namespace mercury {
         order.next_ = nullptr;
     #ifndef NDEBUG
         verifyInvariants();
-    #endif 
-        return;
+    #endif
     }
 
     Order& PriceLevel::front(){
