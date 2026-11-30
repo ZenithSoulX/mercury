@@ -7,8 +7,7 @@
 
 int main(int argc, char** argv) {
     if (argc != 2) {
-        std::cerr << "Usage: " << argv[0]
-                  << " <message-file.csv>\n";
+        std::cerr << "Usage: " << argv[0] << "<message-file.csv>\n";
         return 1;
     }
 
@@ -21,38 +20,16 @@ int main(int argc, char** argv) {
     }
 
     auto start = std::chrono::steady_clock::now();
-
     std::size_t events = engine.runAll();
-
     auto end = std::chrono::steady_clock::now();
+    double seconds = std::chrono::duration<double>(end - start).count();
+    double throughput = static_cast<double>(events)/seconds;
 
-    double seconds =
-        std::chrono::duration<double>(end - start).count();
-
-    double throughput = events / seconds;
-
-    std::cout << "Events processed : "
-              << events << '\n';
-
-    std::cout << "Elapsed time     : "
-              << std::fixed
-              << std::setprecision(6)
-              << seconds
-              << " sec\n";
-
-    std::cout << "Throughput       : "
-              << static_cast<std::uint64_t>(throughput)
-              << " events/sec\n";
-
-    std::cout 
-        << "Trades generated : "
-        << engine.tradeCount()
-        <<'\n';
-
-    std::cout
-        << "Peak active orders : "
-        << book.peakActiveOrders()
-        << '\n';
+    std::cout << "Events processed : " << events << '\n';
+    std::cout << "Elapsed time     : " << std::fixed << std::setprecision(6) << seconds << " sec\n";
+    std::cout << "Throughput       : " << static_cast<std::uint64_t>(throughput) << " events/sec\n";
+    std::cout << "Trades generated : " << engine.tradeCount() <<'\n';
+    std::cout << "Peak active orders : " << book.peakActiveOrders() << '\n';
 
     return 0;
 }

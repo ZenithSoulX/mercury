@@ -21,7 +21,7 @@ namespace mercury {
     class [[nodiscard]] Price {
         public :
             explicit constexpr Price(std::int64_t v) : value(validate(v)) {}
-            constexpr std::int64_t get() const noexcept {return value;}
+            [[nodiscard]] constexpr std::int64_t get() const noexcept {return value;}
             constexpr auto operator<=>(const Price&) const noexcept = default;
 
         private : 
@@ -34,7 +34,7 @@ namespace mercury {
     class [[nodiscard]] Quantity {
         public :
             explicit constexpr Quantity(std::uint64_t v) : value(validate(v)) {}
-            constexpr std::uint64_t get() const noexcept {return value;}
+            [[nodiscard]] constexpr std::uint64_t get() const noexcept {return value;}
             constexpr auto operator<=>(const Quantity&) const noexcept = default;
 
         private : 

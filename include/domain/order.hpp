@@ -1,5 +1,6 @@
 #pragma once
 #include <cassert>
+#include <new>
 #include "core/types.hpp"
 #include "order_status.hpp"
 #include "order_type.hpp"
@@ -71,30 +72,29 @@ namespace mercury {
             Order& operator=(const Order&) = delete;
             Order& operator=(Order&&) = delete;
 
-            OrderID id() const noexcept { return id_; }
+            [[nodiscard]] OrderID id() const noexcept { return id_; }
             Price price() const noexcept { return price_; }
-            Volume remainingQuantity() const noexcept { return remaining_quantity_; }
+            [[nodiscard]] Volume remainingQuantity() const noexcept { return remaining_quantity_; }
             Quantity originalQuantity() const noexcept { return original_quantity_; }
-            SequenceNumber sequenceNumber() const noexcept { return sequence_; }
-            EventTimestamp timestamp() const noexcept { return timestamp_; }
-            std::uint64_t filledQuantity() const noexcept { return original_quantity_.get() - remaining_quantity_.get(); }
-            OrderStatus status() const noexcept { return status_; }
-            OrderType type() const noexcept { return type_; }
-            TimeInForce timeInForce() const noexcept { return tif_; }
-            Side side() const noexcept { return side_; }
+            [[nodiscard]] SequenceNumber sequenceNumber() const noexcept { return sequence_; }
+            [[nodiscard]] EventTimestamp timestamp() const noexcept { return timestamp_; }
+            [[nodiscard]] std::uint64_t filledQuantity() const noexcept { return original_quantity_.get() - remaining_quantity_.get(); }
+            [[nodiscard]] OrderStatus status() const noexcept { return status_; }
+            [[nodiscard]] OrderType type() const noexcept { return type_; }
+            [[nodiscard]] TimeInForce timeInForce() const noexcept { return tif_; }
+            [[nodiscard]] Side side() const noexcept { return side_; }
 
-            bool isActive() const noexcept {
+            [[nodiscard]] bool isActive() const noexcept {
                 return status_ == OrderStatus::Active || status_ == OrderStatus::PartiallyFilled;
             }
-            bool isFilled() const noexcept {
+            [[nodiscard]] bool isFilled() const noexcept {
                 return status_ == OrderStatus::Filled;
             }
-            bool isCancelled() const noexcept {
+            [[nodiscard]] bool isCancelled() const noexcept {
                 return status_ == OrderStatus::Cancelled;
             }
-            Order* prev() const noexcept {return prev_;}
-            Order* next() const noexcept {return next_;}
-            PriceLevel* level() const noexcept {return level_;}
-            
+            [[nodiscard]] Order* prev() const noexcept {return prev_;}
+            [[nodiscard]] Order* next() const noexcept {return next_;}
+            [[nodiscard]] PriceLevel* level() const noexcept {return level_;}
     };
 }

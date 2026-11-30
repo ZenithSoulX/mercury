@@ -18,40 +18,22 @@ int main(int argc, char** argv) {
     mercury::ReplayEngine engine(message_path, book);
     mercury::LobsterOrderBookParser orderbook_parser(orderbook_path, num_levels);
 
-    if (!engine.good()) {
+    if (!engine.good()){
         std::cerr << "Failed to open message file: " << message_path << "\n";
         return 1;
     }
-    if (!orderbook_parser.good()) {
+    if (!orderbook_parser.good()){
         std::cerr << "Failed to open orderbook file: " << orderbook_path << "\n";
         return 1;
     }
     mercury::BookValidator validator(engine, book, orderbook_parser);
     auto mismatch = validator.run();
-    std::cout
-        << "Hidden executions : "
-        << engine.hiddenExecutionCount()
-        << '\n';
-
-    std::cout
-        << "Trading halts : "
-        << engine.haltCount()
-        << '\n';
-
-    std::cout
-        << "Untracked Type 2 (Partial Cancel) : "
-        << engine.untrackedPartialCancelCount()
-        << '\n';
-
-    std::cout
-        << "Untracked Type 3 (Deletion) : "
-        << engine.untrackedDeletionCount()
-        << '\n';
-
-    std::cout
-        << "Untracked Type 4 (Visible Execution) : "
-        << engine.untrackedVisibleExecutionCount()
-        << '\n';
+    std::cout << "Peak active orders count : " << book.peakActiveOrders() << '\n';
+    std::cout << "Hidden executions : " << engine.hiddenExecutionCount() << '\n';
+    std::cout << "Trading halts : " << engine.haltCount() << '\n';
+    std::cout << "Untracked Type 2 (Partial Cancel) : " << engine.untrackedPartialCancelCount() << '\n';
+    std::cout << "Untracked Type 3 (Deletion) : " << engine.untrackedDeletionCount() << '\n';
+    std::cout << "Untracked Type 4 (Visible Execution) : " << engine.untrackedVisibleExecutionCount() << '\n';
 
     if (mismatch.has_value()) {
         std::cout << "VALIDATION FAILED\n";
