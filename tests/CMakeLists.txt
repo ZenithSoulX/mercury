@@ -12,6 +12,19 @@ target_link_libraries(
         GTest::gtest_main
 )
 
+add_executable(
+    memory_pool_tests
+    memory_pool_tests.cpp
+)
+
+target_link_libraries(
+    memory_pool_tests
+    PRIVATE
+        mercury
+        GTest::gtest_main
+)
+
 include(GoogleTest)
 
 gtest_discover_tests(order_book_tests)
+gtest_discover_tests(memory_pool_tests)
