@@ -43,6 +43,9 @@ namespace {
         order->cancel();
         bookside.removeOrder(*order);
         order_lookup_.erase(it);
+        if(retirement_hook){
+            retirement_hook(order);
+        }
         return true;
     }
     std::vector<Trade> OrderBook::submitOrder(Order& incoming){
@@ -65,8 +68,12 @@ namespace {
             if(resting_order.isFilled()){
                 auto it = order_lookup_.find(resting_order.id());
                 assert(it != order_lookup_.end() && "Resting order matched but missing from order_lookup_");
+                Order* retired = it->second;
                 opposing_side.removeOrder(*it->second);
                 order_lookup_.erase(it);
+                if(retirement_hook){
+                    retirement_hook(retired);
+                }
             }
         }
         if(incoming.isActive() && (incoming.type() == OrderType::Limit || incoming.type() == OrderType::Iceberg)){
