@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <vector>
 #include <algorithm>
+#include <functional>
 
 namespace mercury{
     class OrderBook {
@@ -25,6 +26,9 @@ namespace mercury{
             [[nodiscard]] bool empty() const noexcept;
             [[nodiscard]] std::size_t orderCount() const noexcept;
             [[nodiscard]] std::size_t peakActiveOrders() const noexcept ;
+            void setOnOrderRetired(std::function<void(Order*)> cb) noexcept {
+                retirement_hook = std::move(cb);
+            }
         private :
             BookSide bids_;
             BookSide asks_;
@@ -32,5 +36,6 @@ namespace mercury{
             // Maps every active resting order to its current location in the book.
             // Must remain synchronized with both BookSides.
             std::unordered_map<OrderID, Order*> order_lookup_;
+            std::function<void(Order*)> retirement_hook{};
     };
 }
