@@ -1,11 +1,16 @@
 #include "replay/replay_engine.hpp"
+#include "domain/memory_pool.hpp"
 #include <cassert>
 #include <iostream>
 #include <chrono>
 
 namespace mercury {
     ReplayEngine::ReplayEngine(const std::string& path, OrderBook& book)
-     : parser_(path), book_(book){}
+     : parser_(path), book_(book){
+        book_.setOnOrderRetired([this](Order* order){
+            order_pool.destroy(order);
+        });
+     }
     bool ReplayEngine::step(){
         auto msg = parser_.next();
         if(!msg.has_value()) return false;
@@ -51,7 +56,7 @@ namespace mercury {
         switch(msg.event_type){
             case LobsterEventType::Submission : {
                 Side side = (msg.direction ==1)?Side::Buy:Side::Sell;
-                order_storage_.emplace_back(
+                Order* new_order = order_pool.allocate(
                     OrderID{msg.order_id},
                     side,
                     OrderType::Limit,
@@ -61,11 +66,15 @@ namespace mercury {
                     SequenceNumber{next_sequence_++},
                     EventTimestamp{msg.timestamp}
                 );
+                if(!new_order) break;
                 auto t0 = std::chrono::steady_clock::now();
-                auto trades = book_.submitOrder(order_storage_.back());
+                auto trades = book_.submitOrder(*new_order);
                 auto t1 = std::chrono::steady_clock::now();
                 submit_latencies_ns_.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
                 trade_count_ += trades.size();
+                if(!new_order->isActive()){
+                    order_pool.destroy(new_order);
+                }
                 break;
             }
             case LobsterEventType::PartialCancellation : {
