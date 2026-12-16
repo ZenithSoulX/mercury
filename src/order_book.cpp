@@ -17,7 +17,7 @@ namespace {
     const PriceLevel* OrderBook::bestBid() const noexcept {return bids_.best();}
     const PriceLevel* OrderBook::bestAsk() const noexcept {return asks_.best();}
     bool OrderBook::contains(OrderID id) const noexcept {
-        return order_lookup_.find(id) != order_lookup_.end();
+        return order_lookup_.find(id) != nullptr;
     }
     bool OrderBook::empty() const noexcept {
         return order_lookup_.empty();
@@ -30,11 +30,11 @@ namespace {
     }
     bool OrderBook::cancelOrder(OrderID id){
         auto it = order_lookup_.find(id);
-        if(it == order_lookup_.end()){
+        if(it == nullptr){
             return false;
         }
         //First cancel the order before removing it from the book. This ensures that the order's state is updated before it is removed from the book.
-        Order* order = it->second;
+        Order* order = it;
         assert(order != nullptr && "OrderLocation points to null order");
         PriceLevel* level = order->level_;
         assert(level != nullptr && "OrderLocation points to null PriceLevel");
@@ -42,7 +42,7 @@ namespace {
         BookSide& bookside = (side == Side::Buy) ? bids_ : asks_;
         order->cancel();
         bookside.removeOrder(*order);
-        order_lookup_.erase(it);
+        order_lookup_.erase((*it).id());
         if(retirement_hook){
             retirement_hook(order);
         }
@@ -67,10 +67,10 @@ namespace {
                 level->price(),matched,incoming.timestamp()});
             if(resting_order.isFilled()){
                 auto it = order_lookup_.find(resting_order.id());
-                assert(it != order_lookup_.end() && "Resting order matched but missing from order_lookup_");
-                Order* retired = it->second;
-                opposing_side.removeOrder(*it->second);
-                order_lookup_.erase(it);
+                assert(it != nullptr && "Resting order matched but missing from order_lookup_");
+                Order* retired = it;
+                opposing_side.removeOrder(*it);
+                order_lookup_.erase((*it).id());
                 if(retirement_hook){
                     retirement_hook(retired);
                 }
@@ -78,17 +78,17 @@ namespace {
         }
         if(incoming.isActive() && (incoming.type() == OrderType::Limit || incoming.type() == OrderType::Iceberg)){
             own_side.addOrder(incoming);
-            order_lookup_.emplace(incoming.id(), &incoming);
+            order_lookup_.insert(incoming.id(), &incoming);
             peak_active_orders_ = std::max(peak_active_orders_, order_lookup_.size());
         }
         return trades;
     }
     bool OrderBook::reduceOrder(OrderID id, Quantity amount){
         auto it = order_lookup_.find(id);
-        if(it == order_lookup_.end()){
+        if(it == nullptr){
             return false; //no-op - mirrors cancelOrder's missing-id convention.
         }
-        Order* order = it->second;
+        Order* order = it;
         if(amount.get()>=order->remaining_quantity_.get()){
             return cancelOrder(id); //if reduction is greater than current amount : cancel the order.
         }

@@ -1,6 +1,7 @@
 #pragma once
 #include "core/trade.hpp"
 #include "book_side.hpp"
+#include "domain/flat_order_map.hpp"
 #include <cstddef>
 #include <unordered_map>
 #include <vector>
@@ -33,9 +34,7 @@ namespace mercury{
             BookSide bids_;
             BookSide asks_;
             std::size_t peak_active_orders_ = 0; // Tracks the peak number of active orders in the book at any point in time.
-            // Maps every active resting order to its current location in the book.
-            // Must remain synchronized with both BookSides.
-            std::unordered_map<OrderID, Order*> order_lookup_;
+            FlatOrderMap order_lookup_;
             std::function<void(Order*)> retirement_hook{};
     };
 }
