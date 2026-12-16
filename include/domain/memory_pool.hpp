@@ -6,7 +6,7 @@
 #include <utility>
 
 namespace mercury{
-    static constexpr std::size_t defaultCapacity = 16384;
+    static constexpr std::size_t defaultCapacity = 65536;
     template<typename T>
     class MemoryPool{
         public :
