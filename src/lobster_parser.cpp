@@ -1,107 +1,163 @@
 #include "replay/lobster_parser.hpp"
-#include <cstdint>
-#include <cassert>
-#include <string_view>
 #include <array>
-#include <charconv>
-#include <system_error>
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <string_view>
+#include <limits>
+#include <climits>
 
 namespace mercury {
     namespace {
-        [[nodiscard]] constexpr std::uint64_t pow10_u64(std::size_t exp) noexcept {
-            constexpr std::array<std::uint64_t, 10> Pow10{
-                1ULL,
-                10ULL,
-                100ULL,
-                1'000ULL,
-                10'000ULL,
-                100'000ULL,
-                1'000'000ULL,
-                10'000'000ULL,
-                100'000'000ULL,
-                1'000'000'000ULL,
-            };
-            return (exp < Pow10.size()) ? Pow10[exp] : 1ULL;
-        }
+        constexpr std::array<std::uint64_t, 10> kPow10{
+            1ULL,
+            10ULL,
+            100ULL,
+            1'000ULL,
+            10'000ULL,
+            100'000ULL,
+            1'000'000ULL,
+            10'000'000ULL,
+            100'000'000ULL,
+            1'000'000'000ULL,
+        };
 
-        [[nodiscard]] std::string_view next_field(std::string_view& remaining) noexcept {
-            const std::size_t comma_pos = remaining.find(',');
-            if(comma_pos == std::string_view::npos){
-                const std::string_view field = remaining;
-                remaining = {};
-                return field;
+        inline bool parse_u64_range(const char* p, const char* end, std::uint64_t& out) noexcept {
+            if (p >= end) return false;
+            std::uint64_t val = 0;
+            while (p < end) {
+                const unsigned digit = static_cast<unsigned>(static_cast<unsigned char>(*p) - '0');
+                if (digit > 9U) return false;
+                if (val > (UINT64_MAX - digit) / 10ULL) return false;
+                val = val * 10ULL + digit;
+                ++p;
             }
-            const std::string_view field = remaining.substr(0, comma_pos);
-            remaining.remove_prefix(comma_pos + 1);
-            return field;
-        }
-
-        template<typename intT> 
-        [[nodiscard]] bool parse_int(std::string_view sv, intT& value) noexcept {
-            if(sv.empty()) return false;
-            const char* const begin = sv.data();
-            const char* const end = begin + sv.size();
-            const auto [ptr, ec] = std::from_chars(begin, end, value);
-            return ec == std::errc{} && ptr == end;
-        }
-
-        [[nodiscard]] bool parse_nanos(std::string_view dec_view, std::uint64_t& output_nanos) noexcept {
-            if(dec_view.empty()){
-                output_nanos = 0;
-                return true;
-            }
-            const std::string_view digits = (dec_view.size() > 9) ? dec_view.substr(0,9) : dec_view;
-            std::uint64_t raw = 0;
-            if(!parse_int(digits, raw)) return false;
-            output_nanos = raw*pow10_u64(9 - digits.size());
+            out = val;
             return true;
         }
-    }
+
+        inline bool parse_int_range(const char* p, const char* end, int& out) noexcept {
+            if (p >= end) return false;
+            bool neg = false;
+            if (*p == '-') {
+                neg = true;
+                ++p;
+            } else if (*p == '+') {
+                ++p;
+            }
+            if (p >= end) return false;
+
+            std::uint64_t val = 0;
+            while (p < end) {
+                const unsigned digit = static_cast<unsigned>(static_cast<unsigned char>(*p) - '0');
+                if (digit > 9U) return false;
+                if (val > (UINT64_MAX - digit) / 10ULL) return false;
+                val = val * 10ULL + digit;
+                ++p;
+            }
+
+            if (!neg) {
+                if (val > static_cast<std::uint64_t>(INT_MAX)) return false;
+                out = static_cast<int>(val);
+            } else {
+                constexpr std::uint64_t kMinAbs = static_cast<std::uint64_t>(INT_MAX) + 1ULL;
+                if (val > kMinAbs) return false;
+                out = (val == kMinAbs) ? INT_MIN : -static_cast<int>(val);
+            }
+            return true;
+        }
+
+        inline std::string_view take_field(const char*& cur, const char* end, char delim) noexcept {
+            const char* start = cur;
+            const void* found = std::memchr(start, delim, static_cast<std::size_t>(end - start));
+            if (found == nullptr) {
+                cur = end;
+                return std::string_view(start, static_cast<std::size_t>(end - start));
+            }
+            const char* sep = static_cast<const char*>(found);
+            cur = sep + 1;
+            return std::string_view(start, static_cast<std::size_t>(sep - start));
+        }
+
+        inline bool parse_timestamp_ns(std::string_view field, std::uint64_t& out_ns) noexcept {
+            if (field.empty()) return false;
+            const char* p = field.data();
+            const char* end = p + field.size();
+            const void* dot_ptr = std::memchr(p, '.', static_cast<std::size_t>(end - p));
+
+            std::uint64_t secs = 0;
+            std::uint64_t nanos = 0;
+            if (dot_ptr == nullptr) {
+                if (!parse_u64_range(p, end, secs)) return false;
+            } else {
+                const char* dot = static_cast<const char*>(dot_ptr);
+                if (!parse_u64_range(p, dot, secs)) return false;
+                const char* frac_start = dot + 1;
+                const std::size_t frac_len = static_cast<std::size_t>(end - frac_start);
+                if (frac_len > 0) {
+                    const std::size_t take = (frac_len > 9) ? 9 : frac_len;
+                    std::uint64_t raw = 0;
+                    if (!parse_u64_range(frac_start, frac_start + take, raw)) return false;
+                    nanos = raw * kPow10[9 - take];
+                }
+            }
+            out_ns = secs * kPow10[9] + nanos;
+            return true;
+        }
+    } 
+
     LobsterParser::LobsterParser(const std::string& path) : file_(path) {}
 
     bool LobsterParser::good() const noexcept {
         return file_.good();
     }
 
-    std::optional<LobsterMessage> LobsterParser::next(){
-        if(!std::getline(file_,line_buffer_)){
+    std::optional<LobsterMessage> LobsterParser::next() {
+        if (!std::getline(file_, line_buffer_)) {
             return std::nullopt;
         }
 
-        std::string_view remaining = line_buffer_;
-        if(!remaining.empty() && remaining.back() == '\r'){
-            remaining.remove_suffix(1);
+        const char* cur = line_buffer_.data();
+        const char* end = cur + line_buffer_.size();
+        if (cur < end && end[-1] == '\r') {
+            --end;
         }
 
-        const std::string_view time_field = next_field(remaining);
-        const std::string_view type_field = next_field(remaining);
-        const std::string_view id_field = next_field(remaining);
-        const std::string_view size_field = next_field(remaining);
-        const std::string_view price_field = next_field(remaining);
-        const std::string_view direction_field = next_field(remaining);
-
-        // Splitting timestamp int 2 parts : int_view and dec_view
-        const std::size_t dot_pos = time_field.find('.');
-        std::string_view int_view = (dot_pos == std::string_view::npos) ? time_field : time_field.substr(0, dot_pos);
-        std::string_view dec_view = (dot_pos == std::string_view::npos) ? std::string_view{} : time_field.substr(dot_pos + 1);
+        const std::string_view time_field = take_field(cur, end, ',');
+        const std::string_view type_field = take_field(cur, end, ',');
+        const std::string_view id_field = take_field(cur, end, ',');
+        const std::string_view size_field = take_field(cur, end, ',');
+        const std::string_view price_field = take_field(cur, end, ',');
+        const std::string_view direction_field = take_field(cur, end, ',');
 
         LobsterMessage message{};
-        std::uint64_t secs = 0;
-        std::uint64_t nanos = 0;
-        if(!parse_int(int_view, secs) || !parse_nanos(dec_view, nanos)){
+        if (!parse_timestamp_ns(time_field, message.timestamp)) {
             return std::nullopt;
         }
-        message.timestamp = secs*pow10_u64(9) + nanos;
 
-        int type = 0;
-        if(!parse_int(type_field, type)) return std::nullopt;
-        assert((type == 1 || type == 2 || type == 3 || type == 4 || type == 5 || type == 7) && "Invalid LobsterEventType");
+        std::int32_t type = 0;
+        if (!parse_int_range(type_field.data(), type_field.data() + type_field.size(), type)) {
+            return std::nullopt;
+        }
+        assert((type == 1 || type == 2 || type == 3 || type == 4 || type == 5 || type == 7) &&
+            "Invalid LobsterEventType");
         message.event_type = static_cast<LobsterEventType>(type);
 
-        if(!parse_int(id_field, message.order_id) || !parse_int(size_field, message.size) || !parse_int(price_field, message.price) || !parse_int(direction_field, message.direction)){
+        std::uint64_t order_id = 0;
+        std::uint64_t size = 0;
+        std::uint64_t price = 0;
+        int direction = 0;
+        if (!parse_u64_range(id_field.data(), id_field.data() + id_field.size(), order_id) ||
+            !parse_u64_range(size_field.data(), size_field.data() + size_field.size(), size) ||
+            !parse_u64_range(price_field.data(), price_field.data() + price_field.size(), price) ||
+            !parse_int_range(direction_field.data(), direction_field.data() + direction_field.size(), direction)) {
             return std::nullopt;
         }
-        
+
+        message.order_id = order_id;
+        message.size = size;
+        message.price = price;
+        message.direction = direction;
         return message;
     }
-}
+} 
