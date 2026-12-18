@@ -10,6 +10,7 @@ int main(int argc, char** argv) {
     }
     mercury::OrderBook book;
     mercury::ReplayEngine engine(argv[1], book);
+    engine.setRecordLatencies(true);
     if (!engine.good()) {
         std::cerr << "Failed to open file: " << argv[1] << "\n";
         return 1;
