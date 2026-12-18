@@ -13,6 +13,7 @@ namespace mercury{
         public :
             OrderBook() noexcept : bids_(Side::Buy), asks_(Side::Sell) {}
             [[nodiscard]] std::vector<Trade> submitOrder(Order&);
+            void submitOrder(Order&, std::vector<Trade>& trades_out);
             bool cancelOrder(OrderID);
             [[nodiscard]] bool reduceOrder(OrderID, Quantity);
             OrderBook(const OrderBook&) = delete;
