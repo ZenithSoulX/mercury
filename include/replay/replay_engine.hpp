@@ -28,6 +28,7 @@ namespace mercury {
             [[nodiscard]] const std::vector<std::int64_t>& submitLatencies() const noexcept;
             [[nodiscard]] const std::vector<std::int64_t>& cancelLatencies() const noexcept;
             [[nodiscard]] const std::vector<std::int64_t>& reduceLatencies() const noexcept;
+            [[nodiscard]] void setRecordLatencies(bool enabled) noexcept { record_latencies_ = enabled; }
 
         private :
             LobsterParser parser_;
@@ -41,6 +42,9 @@ namespace mercury {
             void dispatch(const LobsterMessage& msg);
             MemoryPool<Order> order_pool; // Storage for orders to ensure they remain valid while in the book. Orders are moved into the book and removed when filled or cancelled.
             std::uint64_t next_sequence_ =0; // sequence number.
+            enum class LatencyMode {Disabled, Enabled};
+            std::vector<Trade> trade_scratch_;
+            bool record_latencies_ = false;
             std::vector<std::int64_t> submit_latencies_ns_;
             std::vector<std::int64_t> cancel_latencies_ns_;
             std::vector<std::int64_t> reduce_latencies_ns_;

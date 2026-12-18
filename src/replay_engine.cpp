@@ -67,36 +67,49 @@ namespace mercury {
                     EventTimestamp{msg.timestamp}
                 );
                 if(!new_order) break;
-                auto t0 = std::chrono::steady_clock::now();
-                auto trades = book_.submitOrder(*new_order);
-                auto t1 = std::chrono::steady_clock::now();
-                submit_latencies_ns_.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
-                trade_count_ += trades.size();
+                if(record_latencies_){
+                    const auto t0 = std::chrono::steady_clock::now();
+                    book_.submitOrder(*new_order, trade_scratch_);
+                    const auto t1 = std::chrono::steady_clock::now();
+                    submit_latencies_ns_.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(t1-t0).count());
+                } else {
+                    book_.submitOrder(*new_order, trade_scratch_);
+                }
+
+                trade_count_ += trade_scratch_.size();
                 if(!new_order->isActive()){
                     order_pool.destroy(new_order);
                 }
                 break;
             }
             case LobsterEventType::PartialCancellation : {
-                auto t0 = std::chrono::steady_clock::now();
-                bool found = book_.reduceOrder(OrderID{msg.order_id}, Quantity{msg.size});
-                auto t1 = std::chrono::steady_clock::now();
-                reduce_latencies_ns_.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+                bool found = false;
+                if(record_latencies_){
+                    const auto t0 = std::chrono::steady_clock::now();
+                    found = book_.reduceOrder(OrderID{msg.order_id}, Quantity{msg.size});
+                    const auto t1 = std::chrono::steady_clock::now();
+                    reduce_latencies_ns_.push_back(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+                }else{
+                    found = book_.reduceOrder(OrderID{msg.order_id}, Quantity{msg.size});
+                }
                 if(!found){
-                    //If the order is not found, it might be pre-market activity.
-                    //This is expected behavior for L1 dataset. 
                     untracked_partial_cancel_count_++;
                 }
                 break;
             }
             case LobsterEventType::Deletion : {
-                auto t0 = std::chrono::steady_clock::now();
-                bool flag = book_.cancelOrder(OrderID{msg.order_id});
-                auto t1 = std::chrono::steady_clock::now();
-                cancel_latencies_ns_.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
-                if(!flag){
-                    //If the order is not found, it might be pre-market activity.
-                    //This is expected behavior for L1 dataset. 
+                bool flag = false;
+                if (record_latencies_) {
+                    const auto t0 = std::chrono::steady_clock::now();
+                    flag = book_.cancelOrder(OrderID{msg.order_id});
+                    const auto t1 = std::chrono::steady_clock::now();
+                    cancel_latencies_ns_.push_back(
+                        std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
+                } else {
+                    flag = book_.cancelOrder(OrderID{msg.order_id});
+                }
+                if (!flag) {
                     untracked_deletion_count_++;
                 }
                 break;
