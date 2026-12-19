@@ -60,10 +60,10 @@ flowchart TD
 
 ### Replay Throughput
 
-| Dataset | Events | Trades | Peak Active Orders | Median Throughput | Range (Min–Max) |
-|---------|--------|--------|--------------------|-------------------|-----------------|
-| AAPL 2012 L1 | 118,497 | 35,243 | 4,199 | 10.55 M events/sec | 7.70–12.05 M events/sec |
-| AAPL 2012 L5 | 301,587 | 43,754 | 4,523 | 11.67 M events/sec | 10.30–11.70 M events/sec |
+| Dataset | Events | Median Throughput | Range (Min–Max) |
+|---------|--------|-------------------|----------|
+| AAPL 2012 L1 | 118,497 | 10.55 M events/sec | 7.70–12.05 M events/sec |
+| AAPL 2012 L5 | 301,587 | 11.67 M events/sec | 10.30–11.70 M events/sec |
 
 **Observation:** L5 sustains higher median throughput than L1 despite processing ~2.5× as many events. Its workload is heavier on cancellations/reductions relative to matching volume (35,243 trades on 118,497 L1 events vs. 43,754 trades on 301,587 L5 events), and L5 also hits steady cache/branch warmth more consistently after run 1.
 
