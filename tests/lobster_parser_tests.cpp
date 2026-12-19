@@ -1,22 +1,26 @@
 #include <gtest/gtest.h>
 #include "replay/lobster_parser.hpp"
 #include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
 
 namespace {
-constexpr const char* kMiniMessageFile = "../../tests/fixtures/mini_message.csv";
+    std::string mini_message_path() {
+        const std::filesystem::path here(__FILE__);
+        return (here.parent_path() / "fixtures" / "mini_message.csv").string();
+    }
 }
 
 TEST(LobsterParserTest, OpensValidFileSuccessfully) {
+    const std::string path = mini_message_path();
     std::cout
         << "Current path: "
         << std::filesystem::current_path()
         << '\n';
-    std::ifstream f(kMiniMessageFile);
-    std::cout
-        << "Fixture path: "
-        << kMiniMessageFile
-        << '\n';
-    mercury::LobsterParser parser(kMiniMessageFile);
+    std::ifstream f(path);
+    std::cout << "Fixture path: " << path << '\n';
+    mercury::LobsterParser parser(path);
     std::cout << "Parser good = " << parser.good() << '\n';
     EXPECT_TRUE(parser.good());
 }
@@ -27,7 +31,7 @@ TEST(LobsterParserTest, FailsGracefullyOnMissingFile) {
 }
 
 TEST(LobsterParserTest, ParsesAllNineRows) {
-    mercury::LobsterParser parser(kMiniMessageFile);
+    mercury::LobsterParser parser(mini_message_path());
     ASSERT_TRUE(parser.good());
 
     int count = 0;
@@ -38,7 +42,7 @@ TEST(LobsterParserTest, ParsesAllNineRows) {
 }
 
 TEST(LobsterParserTest, ParsesFirstRowFieldsExactly) {
-    mercury::LobsterParser parser(kMiniMessageFile);
+    mercury::LobsterParser parser(mini_message_path());
     ASSERT_TRUE(parser.good());
 
     auto msg = parser.next();
@@ -53,7 +57,7 @@ TEST(LobsterParserTest, ParsesFirstRowFieldsExactly) {
 }
 
 TEST(LobsterParserTest, ParsesPartialCancellationRow) {
-    mercury::LobsterParser parser(kMiniMessageFile);
+    mercury::LobsterParser parser(mini_message_path());
     ASSERT_TRUE(parser.good());
 
     for (int i = 0; i < 8; ++i) {
@@ -70,7 +74,7 @@ TEST(LobsterParserTest, ParsesPartialCancellationRow) {
 }
 
 TEST(LobsterParserTest, ReturnsNulloptAfterLastRow) {
-    mercury::LobsterParser parser(kMiniMessageFile);
+    mercury::LobsterParser parser(mini_message_path());
     ASSERT_TRUE(parser.good());
 
     for (int i = 0; i < 9; ++i) {
