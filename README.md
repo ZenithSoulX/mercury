@@ -1,46 +1,91 @@
 # Mercury
 
-**A price-time-priority limit order book matching engine built in C++20 and benchmarked on real NASDAQ order flow.**
+**A price-time-priority limit order book and LOBSTER replay engine in C++20, profiled and benchmarked on real NASDAQ order flow.**
 
-Mercury is a price-time-priority limit order book and matching engine built in C++20. It can replay historical NASDAQ TotalView-ITCH order flow distributed through the LOBSTER dataset, enabling correctness testing and latency measurement on real market activity rather than synthetic workloads.
-
-Rather than evaluating correctness only through synthetic test cases, Mercury replays historical market events from the LOBSTER dataset and provides tooling for comparing reconstructed book states against LOBSTER reference snapshots. The project emphasizes low-latency data structures, explicit memory ownership, strong type safety, and measurable performance.
+Mercury is a C++20 limit order book matching engine designed for deterministic replay, correctness verification, and empirical latency measurement on historical NASDAQ TotalView-ITCH order flow (via LOBSTER datasets). Instead of relying solely on synthetic unit cases, it replays real event streams, checks reconstructed book states against LOBSTER reference snapshots, and pairs a zero-copy `mmap` parser with intrusive order lists, slab memory pooling, and flat lookups.
 
 ## System Architecture
 
-![Architecture](docs/images/architecture.png)
+Mercury is organized as a strict layered hierarchy so each layer only knows its immediate downstream contract:
+
+```mermaid
+flowchart TD
+    subgraph IO["LOBSTER Input Files"]
+        MSG["message.csv"]
+        OBCSV["orderbook.csv"]
+    end
+
+    subgraph Parsers["Zero-Copy & Snapshot Parsers"]
+        LP["LobsterParser<br/>(mmap + memchr)"]
+        LBP["LobsterOrderbookParser<br/>(reference snapshots)"]
+    end
+
+    subgraph Replay["Replay & Verification"]
+        RE["ReplayEngine<br/>seq nums · dispatch · latency"]
+        BV["BookValidator<br/>snapshot parity"]
+    end
+
+    subgraph Engine["OrderBook Core"]
+        OB["OrderBook<br/>price-time-priority matching"]
+        FM["FlatOrderMap<br/>OrderID -> Order*"]
+        POOL["Slab / Pool Allocator<br/>order lifetime"]
+        TRD["std::vector&lt;Trade&gt;"]
+
+        BID["BookSide (bids)<br/>PriceIndex"]
+        ASK["BookSide (asks)<br/>PriceIndex"]
+    end
+
+    LVL["PriceLevel<br/>metadata · FIFO head/tail"]
+    ORD["Order<br/>intrusive prev / next / level"]
+
+    MSG --> LP
+    OBCSV --> LBP
+    LP --> RE
+    LBP -.-> BV
+    RE -->|submit / cancel / reduce| OB
+    OB --> BV
+    OB --> FM
+    OB --> TRD
+    RE -.-> POOL
+    OB --> BID
+    OB --> ASK
+    BID --> LVL
+    ASK --> LVL
+    LVL <--> ORD
+```
 
 ## Performance Snapshot (Apple Silicon)
 
+*Measured in Release mode (`-O3 -DNDEBUG`, sanitizers off) across 5 runs after discarding 1 warm-up run.*
+
 ### Replay Throughput
 
-| Dataset | Events | Throughput |
-|---------|--------|------------|
-| AAPL 2012 L1 | 118,497 | 3.05 M events/sec |
-| AAPL 2012 L5 | 301,587 | 4.01 M events/sec |
+| Dataset | Events | Trades | Peak Active Orders | Median Throughput | Range (Min–Max) |
+|---------|--------|--------|--------------------|-------------------|-----------------|
+| AAPL 2012 L1 | 118,497 | 35,243 | 4,199 | 10.55 M events/sec | 7.70–12.05 M events/sec |
+| AAPL 2012 L5 | 301,587 | 43,754 | 4,523 | 11.67 M events/sec | 10.30–11.70 M events/sec |
 
-**Observation :** The L5 benchmark exhibits higher throughput than L1 despite processing more messages. Analysis suggests this is due to workload composition: a larger proportion of cancellation and reduction events, which are substantially cheaper than order submissions and matching operations. Latency distributions for core operations remain comparable across datasets.
+**Observation:** L5 sustains higher median throughput than L1 despite processing ~2.5× as many events. Its workload is heavier on cancellations/reductions relative to matching volume (35,243 trades on 118,497 L1 events vs. 43,754 trades on 301,587 L5 events), and L5 also hits steady cache/branch warmth more consistently after run 1.
 
 ### AAPL 2012 L1 dataset
 
 | Operation | p50 | p90 | p99 | p99.9 |
-|-----------|-----|-----|-----| ----- |
-| Submit | 83 ns | 250 ns | 584 ns | 1750 ns |
-| Cancel | 42 ns | 84 ns | 209 ns | 250 ns | 
-| Reduce | 41 ns | 42 ns | 125 ns | N/A (<3k ops) |
+|-----------|-----|-----|-----|-------|
+| Submit | 83 ns | 334 ns | 833 ns | 1583 ns |
+| Cancel | 42 ns | 250 ns | 667 ns | 1250 ns | 
+| Reduce | 42 ns | 83 ns | 542 ns | N/A (<3k ops) |
 
 ### AAPL 2012 L5 dataset
 
 | Operation | p50 | p90 | p99 | p99.9 |
-|-----------|-----|-----|-----| ----- |
-| Submit | 42 ns | 167 ns | 375 ns | 875 ns |
-| Cancel | 42 ns | 125 ns | 250 ns | 292 ns |
-| Reduce | below timer resolution | 42 ns | 83 ns | N/A (<3k ops) | 
+|-----------|-----|-----|-----|-------|
+| Submit | 42 ns | 250 ns | 416 ns | 750 ns |
+| Cancel | 42 ns | 125 ns | 291 ns | 333 ns |
+| Reduce | 41 ns | 42 ns | 84 ns | N/A (<3k ops) | 
 
-**Note:** `max` latency is still reported by `latency_report`, but it is intentionally omitted from the performance snapshot because it is highly sensitive to system noise and external interruptions. 
-Percentile-based metrics (`p50`, `p90`, `p99`, and `p99.9`) provide a more representative view of the engine's latency characteristics.
+**Note:** `max` latency is still reported by `latency_report`, but it is intentionally omitted from the performance snapshot because single-event outliers are highly sensitive to OS scheduling and background noise. Percentile-based metrics (`p50`, `p90`, `p99`, and `p99.9`) give a more representative view of the engine's latency characteristics, and sub-100 ns steps reflect Apple Silicon `steady_clock` tick quantization (~41.67 ns).
 
-(Benchmarks were collected using `tools/latency_report` on Release builds and replayed against historical LOBSTER order flow.)
+*(Benchmarks were collected using `./build_release/latency_report` on Release builds against historical LOBSTER order flow.)*
 
 ### Benchmark Environment
 
@@ -48,20 +93,18 @@ Percentile-based metrics (`p50`, `p90`, `p99`, and `p99.9`) provide a more repre
 |------------|---------|
 | Machine | Apple MacBook Air (M4) |
 | Memory | 16 GB |
-| OS | macOS 26.5.2 |
+| OS | macOS 26.6.2 |
 | Architecture | arm64 |
 | Compiler | Apple Clang 21 |
-| Build | Release (-O3) |
+| Build | Release (`-O3 -DNDEBUG`, sanitizers off) |
 
 ## Testing & Verification 
 
 Mercury is verified using:
 
-- **GoogleTest** unit tests covering core order book, parser, and replay functionality.
+- **GoogleTest** unit tests covering order book matching, `mmap`-backed LOBSTER parsing (including missing files, bounds, and line endings), and a replay logic.
 - **AddressSanitizer (ASan)** and **UndefinedBehaviorSanitizer (UBSan)** builds for memory-safety and undefined-behavior detection.
-- End-to-end replay smoke tests on representative datasets.
-
-(For running the entire test suite, refer to the section below)
+- End-to-end replay parity checks on representative L1/L5 datasets.
 
 ## Build & Run
 
@@ -75,97 +118,64 @@ To run the test suite:
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DMERCURY_ENABLE_SANITIZERS=ON
-cmake --build build
+cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-### Run Latency Benchmarks
-To run Latency Benchmarks :
+### Run Latency & Throughput Benchmarks
 ```bash
 cmake -S . -B build_release -DCMAKE_BUILD_TYPE=Release -DMERCURY_ENABLE_SANITIZERS=OFF
-cmake --build build_release
+cmake --build build_release -j
 ./build_release/latency_report path/to/message.csv
+./build_release/benchmark_replay path/to/message.csv
 ```
 
-## Why this project
+## Why This Project
 
-Most "limit order book" projects stop at correctness against self-written test cases. Mercury goes further in three specific ways:
+Most limit order book projects stop at correctness against self-written test cases. Mercury goes further in three specific ways:
 
-1. **Replay on real market data :** Mercury processes historical NASDAQ TotalView-ITCH events from the LOBSTER dataset, allowing correctness checks and performance measurements on real order flow rather than synthetic scenarios (Read `data/README.md` for more information regarding validation).
-2. **Measured, not assumed :** Every performance claim in this README is backed by a real, reproducible measurement (`tools/latency_report`), not a theoretical complexity argument.
-3. **Documented with reasoning, not just description.** Every non-trivial design decision like why a sorted vector instead of `std::map`, why two distinct numeric types (`Quantity` vs `Volume`), why copy/move are deleted on `Order`, etc are written down with the trade-off considered and why they were resolved the way they were. See `docs/`.
+1. **Replay on real market data:** Mercury processes historical NASDAQ TotalView-ITCH events from the LOBSTER dataset, allowing correctness checks and performance measurements on real order flow rather than synthetic scenarios (see `data/README.md` for validation details).
+2. **Measured, not assumed:** Every performance claim in this README is backed by reproducible measurements (`./build_release/latency_report` and `./build_release/benchmark_replay`), not theoretical complexity arguments alone.
+3. **Documented with reasoning, not just description:** Non-trivial design trade-offs—such as flat/sorted index structures over `std::map`, distinct numeric types (`Quantity` vs. `Volume`), and deleted copy/move semantics on `Order`—are recorded with their alternatives and resolution rationale in `docs/`.
 
-## Architecture 
-
-Mercury is organized as a strict layered hierarchy - each layer knows only what it needs to, nothing more :
-
-```text
-LOBSTER Data Files
-(message + orderbook)
-
-        |
-        v
-
-LobsterParser / LobsterOrderbookParser
-(raw CSV -> typed events)
-
-        |
-        v
-
-ReplayEngine
-- assigns sequence numbers
-- owns order memory
-- tracks unsupported event types
-- records latency metrics
-
-        |
-        v
-
-OrderBook
-- price-time-priority matching
-
-├── BookSide (bids)
-│   └── PriceIndex
-│
-└── BookSide (asks)
-    └── PriceIndex
-
-PriceIndex
-- sorted price-level index
-- binary-search lookup
-
-PriceLevel
-- price-level metadata
-- intrusive FIFO list of resting orders
-
-Order
-- immutable identity
-- mutable execution state
-```
-
-## Optimization Case Study : Intrusive Price Levels
+## Optimization Progression (v0 -> v1.0)
 
 Early versions of Mercury stored resting orders inside each `PriceLevel` using std::list<Order*>. While functionally correct, this design required a separate heap allocation for every list node and introduced additional pointer indirection during matching and cancellation.
 
-To improve cache locality and eliminate per-node allocation overhead, the implementation was replaced with an intrusive doubly linked structure, where the linkage pointers are stored directly inside each `Order`.
+The following optimisations were done one after another thus improving the throughput and latency benchmarks :
 
-### Measured Impact (Release Build)
-Benchmarks were run on the same Benchmark Environment before and after the change.
+### 1. Intrusive Price Levels (Replacing std::list<Order*>)
+- `std::list<Order*>` allocated a seperate heap node per resting order and added pointer indirection during matching and cancellation. Moving linkage pointers directly to `Order` kept FIFO ordering with O(1) removal while cutting per-node allocation overhead.
 
-| Metric | std::list | Intrusive List | Improvement |
-| ------ | -------- | ---------- | --------- |
-| Submit (L1 p50) | 125 ns | 83 ns | 33.6% faster |
-| Submit (L5 p50) | 125 ns | 42 ns | 66.4% faster |
-| Cancel (L1 p50) | 83 ns | 42 ns | 49.4% faster |
-| Cancel (L5 p50) | 83 ns | 42 ns | 49.4% faster |
-| Submit (L1 p99) | 1084 ns | 584 ns | 46.1% faster |
-| Submit (L5 p99) | 1042 ns | 375 ns | 64.0% faster |
-| Submit (L1 p99.9) | 2958 ns | 1750 ns | 40.8% faster | 
-| Submit (L5 p99.9) | 1958 ns | 875 ns | 55.3% faster |
-| Cancel (L1 p99.9) | 583 ns | 250 ns | 57.1% faster |
-| Cancel (L5 p99.9) | 584 ns | 292 ns | 50.0% faster |
+### 2. Order Storage & Retirement
+- A `std::deque` baseline left stale/retired orders lingering in memory and complicated deterministic reuse. Moving order lifetime behind a slab memory pool (`MemoryPool<Order>`) with a retirement hook bounded allocations churn on the hot path and made order reuse explicit. 
 
-This optimization preserved O(1) order removal while significantly reducing latency and memory-management overhead.
+### 3. Order Lookup 
+- Pointer/map lookups for `OrderID -> Order*` on cancels and reductions added indirection and cache misses as active order counts grew. Replacing that path with `flat_order_map` improved lookup locality during replay.
+
+### 4. Gated Latency Recording
+- Unconditional timing hooks and per-event trade vectors add measurement distortion and heap churn during replay. Gating latency capture and reusing `trade_scratch_` kept steady-state matching allocations off the hot path.
+
+### 5. Zero-copy mmap Parser
+- Buffered stream reads, `std::string` copies, and repeated `std::from_chars`/`std::string_view::find` scans dominated wall time. Switching `LobsterParser` to read-only `mmap` with `memchr` line slicing eliminated I/O copying and shifted remaining parser cost into delimiter scanning and field parsing.
+
+### Trade-offs & Scope Notes 
+- Slab pooling, intrusive lists, and `flat_order_map` tigthen hot-path latency at the cost of stricter lifetime invariants and more plumbing.
+- Gated latency and `mmap` reduce harness/I/O noise, while OS page faults, clock quantization, and remaining `PriceIndex`/`memchr` work still bound tail behavior (covered next with samply flamegraphs).
+
+## Profiling & Bottlenecks (`samply`)
+
+A `samply` CPU profile of `benchmark_replay` on the AAPL 2012 L5 dataset (`build_release`, ~54 ms total window, 217 samples) shows that I/O buffering is no longer the bottleneck, thus shifting cost into delimiter scanning and book indexing.
+
+![L5_inverted_call_stack](docs/images/L5_inverted_call_stack.png)
+
+### What Worked
+- **Zero-copy I/O payoff:** `std::getline`, `std::basic_string::append`, and `__read_nocancel` no longer appear in the hot path, and `__mmap` was negligible in the earlier L5 profile (~0.5%, 1 sample).
+- **Clear separation of concerns:** Parser scanning and engine/index operations stay cleanly separated in the inverted call tree, with no allocator thrash dominating the top self-time frames.
+
+### Trade-offs & Remaining Bottlenecks
+- **Delimiter scanning dominates parsing:** `_platform_memchr` is the largest self-time bucket at 31% (68 samples), followed by `LobsterParser::next()` self time at 24% (51 samples) and `parse_int_range` at 5.1% (11 samples).
+- **Book/index work is now visible:** `PriceIndex::getOrCreate` (8.3%), `std::vector<PriceLevelEntry>::emplace` (4.6%), `FlatOrderMap::insert` (4.6%), and `PriceIndex::erase` (4.6%) account for the next tier of self time.
 
 ## Data & Validation
 
@@ -185,25 +195,17 @@ window began. Mercury cannot reconstruct an order that it has never received a s
 
 This creates a boundary-condition problem:
 
-1. An order exists in the LOBSTER reference book at the beginning of the
-   supplied dataset.
-2. Its original submission event occurred outside the supplied message
-   window.
+1. An order exists in the LOBSTER reference book at the beginning of the supplied dataset.
+2. Its original submission event occurred outside the supplied message window.
 3. Mercury therefore does not have that order in its reconstructed book.
-4. A later cancellation or execution referring to that order cannot be
-   applied.
-5. From that point onward, Mercury's reconstructed state can diverge from
-   the LOBSTER reference snapshots.
+4. A later cancellation or execution referring to that order cannot be applied.
+5. From that point onward, Mercury's reconstructed state can diverge from the LOBSTER reference snapshots.
 
-Once the two books diverge, subsequent state comparisons can report many additional mismatches even though the underlying matching rules are behaving correctly for the orders observed by Mercury.
+Once the two books diverge, subsequent state comparisons report many additional mismatches even though the underlying matching rules are behaving correctly for the orders observed by Mercury.
 
-The replay engine explicitly tracks these untracked events rather than
-silently treating them as successful operations.
+The replay engine explicitly tracks these untracked events rather than silently treating them as successful operations.
 
-Therefore, Mercury currently uses the LOBSTER data primarily for **real-world
-replay, workload testing, and performance measurement**, while full
-event-by-event book-state equivalence across the filtered dataset is not
-claimed.
+Therefore, Mercury currently uses the LOBSTER data primarily for **real-world replay, workload testing, and performance measurement**, while full event-by-event book-state equivalence across the filtered dataset is not claimed.
 
 ### For running LOBSTER Replay Validation : 
 
@@ -217,45 +219,26 @@ cmake --build build_release
     N
 ```
 
-### For replaying throughput :
-``` bash
-cmake -S . -B build_release -DCMAKE_BUILD_TYPE=Release
-cmake --build build_release
-./build_release/benchmark_replay path/to/message.csv
-```
-
 ## Current Status
 
+**v1.0 Feature Freeze:** Core replay, matching, and benchmarking are complete; further micro-optimizations are parked unless a concrete v2 goal calls for them.
+
 Implemented:
-- Limit orders
-- Price-time-priority matching
+- Limit orders and price-time-priority matching
 - Intrusive FIFO price levels
-- Historical replay engine
-- Latency benchmarking
-- Unit and integration tests
+- Slab memory pooling with retirement hooks and `FlatOrderMap` lookups
+- Zero-copy `mmap` LOBSTER parser and deterministic historical replay engine
+- Latency and throughput benchmarking (`latency_report`, `benchmark_replay`) plus snapshot validation (`validate_replay`)
+- GoogleTest unit/integration tests and ASan/UBSan sanitizer builds
 
 ## Future Work
 
-- **IOC/FOK Order Support :**  
-  Extend the matching engine to support additional time-in-force instructions commonly used in electronic trading systems.
-
-- **Iceberg Orders :**  
-  Implement reserve quantity handling and hidden liquidity replenishment while preserving price-time priority semantics.
-
-- **Memory Pool Allocator :**  
-  Replace general-purpose allocations with a fixed-capacity arena and free-list allocator to achieve zero heap allocations along the hot    path and improve latency determinism.
-
-- **Sparse-Set Order Lookup :**  
-  Explore sparse-set based indexing as an alternative to hash-table lookups for lower-overhead order access patterns.
-
-- **Binary Market Data Ingestion (NASDAQ ITCH 5.0) :**  
-  Replace CSV-based replay inputs with direct parsing of exchange-style binary market data feeds to better model production trading         infrastructure.
-
-- **Linux Performance Profiling :**  
-  Port benchmarking workflows to Linux and analyze cache behavior, branch prediction efficiency, and pipeline stalls using `perf`.
-
-- **Hardware-Software Co-Design Extension :**  
-  Investigate FPGA-oriented packet parsing and market-data preprocessing using Vitis HLS as a study of hardware acceleration techniques     employed in low-latency trading systems.
+- **IOC/FOK Order Support:** Extend matching semantics to handle immediate-or-cancel and fill-or-kill time-in-force instructions.
+- **Iceberg Orders:** Add reserve-quantity handling and hidden-liquidity replenishment while preserving price-time priority.
+- **Sparse-Set Order Lookup:** Evaluate sparse-set indexing against `FlatOrderMap` for lower-overhead order access.
+- **Binary Market Data Ingestion (NASDAQ ITCH 5.0):** Add direct binary feed parsing alongside CSV replay.
+- **Linux Performance Profiling:** Port builds/benchmarks to Linux and measure cache misses, branch mispredictions, and pipeline stalls with `perf`.
+- **Hardware-Software Co-Design Extension:** Explore FPGA-oriented packet parsing and preprocessing (e.g., Vitis HLS) as a separate systems study.
 
 ## Documentation
 Mercury is accompanied by detailed design documentation covering the reasoning behind the system architecture, domain model, replay infrastructure, validation methodology, and performance measurements.
@@ -267,7 +250,9 @@ These documents focus on design decisions, invariants, ownership models, complex
 - [`PriceLevel`](docs/price_level.md)
 - [`PriceIndex`](docs/price_index.md)
 - [`BookSide`](docs/book_side.md)
+- [`FlatOrderMap`](docs/flat_order_map.md)
 - [`OrderBook`](docs/order_book.md)
+- [`MemoryPool`](docs/memory_pool.md)
 - [`ReplayEngine`](docs/replay_engine.md)
 - [`LobsterParser`](docs/lobster_parser.md)
 - [`BookValidator`](docs/book_validator.md)
