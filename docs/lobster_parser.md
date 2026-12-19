@@ -1,63 +1,70 @@
 # LOBSTER Parser
 
 ## Purpose 
-Mercury validates its matching logic against real NASDAQ TotalView-ITCH data via LOBSTER's sample dataset containing message and orderbook csv format. This document covers two parsers responsible for reading that : `LobsterParser`(message file -> `LobsterMessage`) and `LobsterOrderBookParser` (orderbook snapshot file -> LobsterOrderbookRow). 
+`LobsterParser` parses historical NASDAQ TotalView-ITCH message streams distributed in LOBSTER CSV format into typed Mercury events for replay, validation, and benchmarking.
 
-They are documented together because they are small, mirror-image components with the same job, turn one csv line into one typed struct, and they share the same design reasoning.
+Rather than copying lines through `std::ifstream` and `std::getline` buffers, `LobsterParser` uses read-only `mmap` and `memchr`-based slicing so `ReplayEngine` can drive deterministic matching and latency measurement on real order flow.
 
 ## Responsibilities
 
-They are responsibile for :
-- Reading one line at a time from their respective file.
-- Producing a faithful, typed representation of that line's raw fields. 
-- Reporting end-of-the-file via `std::optional` rather than a sentinel value or exception.
+`LobsterParser` is responsible for:
+- Mapping LOBSTER `message.csv` files read-only via `mmap` and managing descriptor/mapping cleanup.
 
-They are **not** responsible for :
-- Interpreting what an event means.
-- Validating field values against domain rules/invariants.
-- Anything about `OrderBook`. 
+- Slicing records on line boundaries (including CRLF/EOF handling) and parsing typed event fields (`timestamp`, `event_type`, `order_id`, `size`, `price`, `direction`).
+
+- Reporting malformed-line, bounds, or missing-file errors clearly and safely.
+
+`LobsterParser` is **not** responsible for:
+- Assigning replay sequence numbers or owning `Order` lifetimes (`ReplayEngine` / `MemoryPool`).
+
+- Enforcing price-time priority, matching orders, or mutating `OrderBook` state.
+
+- Comparing reconstructed book state against `orderbook.csv` reference snapshots (`LobsterOrderbookParser` / `BookValidator`).
 
 ## Data Model
-``` cpp
-enum class LobsterEventType {
-    Submission=1,PartialCancellation = 2, Deletion = 3, VisibleExecution = 4, HiddenExecution = 5, TradingHalt = 7
-};
-struct LobsterMessage {
-    std::uint64_t timestamp;
-    LobsterEventType event_type;
-    std::uint64_t order_id;
-    std::uint64_t size;
-    std::uint64_t price;
-    int direction;
-};
-struct LobsterLevel {
-    std::int64_t ask_price; std::uint64_t ask_size;
-    std::int64_t bid_price; std::int64_t bid_size;
-};
-struct LobsterOrderbookRow {
-    std::vector<LobsterLevel> levels;
-};
+```cpp
+class LobsterParser {
+        public :
+            explicit LobsterParser(const std::string& path);
+            ~LobsterParser();
+            LobsterParser(const LobsterParser&) = delete;
+            LobsterParser& operator=(const LobsterParser&) = delete;
+
+            [[nodiscard]] bool good() const noexcept;
+            [[nodiscard]] std::optional<LobsterMessage> next();
+        
+        private :
+            int fd_ = -1;
+            const char* mapped_ = nullptr;
+            std::size_t mapped_size_ = 0;
+            const char* curr_ = nullptr;
+            const char* end_ = nullptr; 
+            bool valid_ = false;
 ```
 
-Both `LobsterMessage` and `LobsterOrderBookRow` are deliberately raw-value DTOs, no `Price`/`OrderID`/`Side` domain types. The translation of raw values into validated domain types happens downstream, in `ReplayEngine`, at the point where a value is actually about to become an `Order`. This keeps the parser itself free of domain validation concerns.
+## Design Decisions
+### Read-Only `mmap` + `memchr` Over `std::ifstream` + `std::getline`
+Earlier versions buffered lines through `std::ifstream` and `std::getline`, paying extra copy and syscall overhead before dispatch even started. Switching to read-only `mmap` with `memchr` line slicing eliminated `__read_nocancel` and `std::basic_string::append` from the L5 samply profile.
 
-## Design Decisions 
+### Trimming std::from_chars / std::string_view::find Overhead
+Repeated generic delimiter searches and parser-wrapper overhead added measurable cost on 100k–300k event files. Narrowing integer parsing to direct range helpers (`parse_int_range`) keeps field extraction focused, though `_platform_memchr` (31% self time) and `LobsterParser::next()` (24% self time) remain the primary parsing hotspots in the 54 ms samply capture.
 
-1. **Timestamp parsed as a manually-split integer, not `std::stod`.** LOBSTER's timestamp column has upto ~14 significant decimal digits at nanosecond resolution, which is right at the edge of `double`'s reliable precision, and base-10 decimals often can't be represented exactly in binary floating point. The parser splits on `.`, parses the integer and fractional parts separately as integers, and combines them into a single `std::uint64_t` nanosecond count. This avoids the risk of floating-point rounding entirely.
-
-2. **`std::optional<T>` for end-of-the-file, not a sentinel or exception.** A missing next row is a normal, expected condition for any caller reading to completion.  `std::optional` makes it explicit in the return type and forces callers to check, rather than relying on convention (a null/negative sentinel) or paying exception overhead for something that isn't exceptional.
-
-3. **No validation of `event_type`'s numeric value beyond an assert.** An unrecognized event type would indicate either an unsupported LOBSTER export format or a bug in the parser itself, so it's treated as an internal-invariant check (assert), consistent with the exceptions-at-boundaries / asserts-for-invariants distinction used throughout Mercury, rather than a throw.
-
-4. **`LobsterOrderBookParser` takes `num_levels` as a constructor argument.** The orderbook file's column count varies by requested depth (L1, L5, L10, ...); rather than hardcoding a level count, the caller states it explicitly, so the same parser and the same downstream validation tooling works unchanged across every depth Mercury has been tested against.
+### Zero-Copy Views vs. Owning Strings
+Returning views/typed structs over the mapped region avoids per-row heap allocations during replay, at the cost of tying view lifetimes to the parser's mapping lifetime.
 
 ## Complexity 
-| Operation | Complexity |
-| --------- | ---------- |
-| next() | O(1) amortized per call |
+| Operation | Complexity | Notes |
+|-----------|------------|-------|
+| Open | O(1) seyup | OS page faults occur lazily on first touch |
+| `next()` scan | O(L) | L = record length via `memchr` + fixed-column integer parsing |
+| Close/unmap | O(1) | Releases mapping and descriptor |
 
-## Known Limitations 
-- No recovery from a malformed line (missing/extra fields). This throws from the underlying `stoull`/`stoi` calls rather than failing gracefully. 
-- The parser assumes the file format matches the LOBSTER schema used during development. Additional columns or alternate export formats would require parser updates.
+## Future Extensions
+- **Direct binary feeds (NASDAQ ITCH 5.0):** Add a binary decoder alongside CSV replay to remove text-delimiter scanning altogether.
 
-`Last updated` : 3rd Sept 2026
+- **SIMD / chunked newline scanning:** Evaluate whether vectorized delimiter checks beat `memchr` on Linux `perf` runs.
+
+- **Prefetch / advice tuning:** Test `madvise` hints (`MADV_SEQUENTIAL` / `MADV_WILLNEED`) across cold vs. warm cache runs.
+
+
+`Last updated` : 19th Dec 2026
