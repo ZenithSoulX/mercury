@@ -6,6 +6,10 @@
 #include <string_view>
 #include <limits>
 #include <climits>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace mercury {
     namespace {
@@ -106,36 +110,82 @@ namespace mercury {
         }
     } 
 
-    LobsterParser::LobsterParser(const std::string& path) : file_(path) {}
+    LobsterParser::LobsterParser(const std::string& path) {
+        fd_ = ::open(path.c_str(), O_RDONLY);
+        if(fd_ < 0) return;
+
+        struct stat st {};
+        if(::fstat(fd_, &st) != 0 || st.st_size < 0){
+            ::close(fd_);
+            fd_ = -1;
+            return;
+        }
+
+        mapped_size_ = static_cast<std::size_t>(st.st_size);
+        if(mapped_size_ == 0){
+            valid_ = true;
+            return;
+        }
+
+        void* addr = ::mmap(nullptr, mapped_size_, PROT_READ, MAP_PRIVATE, fd_, 0);
+        if(addr == MAP_FAILED){
+            ::close(fd_);
+            fd_ = -1;
+            mapped_size_ = 0;
+            return;
+        }
+
+    #ifdef MADV_SEQUENTIAL 
+        ::madvise(addr, mapped_size_, MADV_SEQUENTIAL);
+    #endif
+
+        mapped_ = static_cast<const char*>(addr);
+        curr_ = mapped_;
+        end_ = mapped_ + mapped_size_;
+        valid_ = true;
+    }
+
+    LobsterParser::~LobsterParser(){
+        if(mapped_ != nullptr && mapped_size_ > 0){
+            ::munmap(const_cast<char*>(mapped_), mapped_size_);
+        }
+        if(fd_ >= 0){
+            ::close(fd_);
+        }
+    }
 
     bool LobsterParser::good() const noexcept {
-        return file_.good();
+        return valid_;
     }
 
     std::optional<LobsterMessage> LobsterParser::next() {
-        if (!std::getline(file_, line_buffer_)) {
+        if (!valid_ || curr_ >= end_) {
             return std::nullopt;
         }
 
-        const char* cur = line_buffer_.data();
-        const char* end = cur + line_buffer_.size();
-        if (cur < end && end[-1] == '\r') {
-            --end;
+        const char* line_start = curr_;
+        const void* nl = std::memchr(line_start, '\n', static_cast<std::size_t>(end_ - line_start));
+        const char* nl_ptr = static_cast<const char*>(nl);
+        const char* line_end = (nl != nullptr) ? static_cast<const char*>(nl) : end_;
+        curr_ = (nl != nullptr) ? (nl_ptr + 1) : end_;
+        if (line_start < line_end && line_end[-1] == '\r') {
+            --line_end;
         }
 
-        const std::string_view time_field = take_field(cur, end, ',');
-        const std::string_view type_field = take_field(cur, end, ',');
-        const std::string_view id_field = take_field(cur, end, ',');
-        const std::string_view size_field = take_field(cur, end, ',');
-        const std::string_view price_field = take_field(cur, end, ',');
-        const std::string_view direction_field = take_field(cur, end, ',');
+        const char* field_curr = line_start;
+        const std::string_view time_field = take_field(field_curr, line_end, ',');
+        const std::string_view type_field = take_field(field_curr, line_end, ',');
+        const std::string_view id_field = take_field(field_curr, line_end, ',');
+        const std::string_view size_field = take_field(field_curr, line_end, ',');
+        const std::string_view price_field = take_field(field_curr, line_end, ',');
+        const std::string_view direction_field = take_field(field_curr, line_end, ',');
 
         LobsterMessage message{};
         if (!parse_timestamp_ns(time_field, message.timestamp)) {
             return std::nullopt;
         }
 
-        std::int32_t type = 0;
+        int type = 0;
         if (!parse_int_range(type_field.data(), type_field.data() + type_field.size(), type)) {
             return std::nullopt;
         }
