@@ -86,8 +86,6 @@ add_executable(replay_demo
 )
 
 target_link_libraries(replay_demo PRIVATE mercury)
-add_executable(deque_order_test experiments/order_cons.cpp)
-target_link_libraries(deque_order_test PRIVATE mercury) 
 add_executable(lobster_stats experiments/lobster_stats.cpp)
 target_link_libraries(lobster_stats PRIVATE mercury)
 add_executable(replay_smoke_test tools/replay_smoke_test.cpp)
