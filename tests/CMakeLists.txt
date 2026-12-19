@@ -5,6 +5,10 @@ add_executable(
     replay_tests.cpp
 )
 
+target_compile_definitions(order_book_tests PRIVATE
+    MERCURY_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+)
+
 target_link_libraries(
     order_book_tests
     PRIVATE
