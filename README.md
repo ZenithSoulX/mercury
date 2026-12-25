@@ -236,6 +236,8 @@ Implemented:
 - **IOC/FOK Order Support:** Extend matching semantics to handle immediate-or-cancel and fill-or-kill time-in-force instructions.
 - **Iceberg Orders:** Add reserve-quantity handling and hidden-liquidity replenishment while preserving price-time priority.
 - **Sparse-Set Order Lookup:** Evaluate sparse-set indexing against `FlatOrderMap` for lower-overhead order access.
+- **Threshold-recentered `PriceIndex` (tick-offset array + bitmap + spillover map):** Replace the sorted-vector `PriceIndex` with a fixed-width hot band indexed by tick offset (`tick - base_price`) and a bitmap for fast `bestBid`/`bestAsk` scans. Spill out-of-band orders into a secondary map rather than dropping liquidity, and recenter `base_price` only when best prices approach a margin (hysteresis) instead of on every tick move or using a ring buffer alone. Track recenter counts and `p99.9` tail spikes separately from steady-state matching.
+- **Flat-array tree comparison:** Benchmark the fixed-band + spillover design against a flat-array tree layout (no window bounds to manage, at the cost of more lookup/traversal steps per level).
 - **Binary Market Data Ingestion (NASDAQ ITCH 5.0):** Add direct binary feed parsing alongside CSV replay.
 - **Linux Performance Profiling:** Port builds/benchmarks to Linux and measure cache misses, branch mispredictions, and pipeline stalls with `perf`.
 - **Hardware-Software Co-Design Extension:** Explore FPGA-oriented packet parsing and preprocessing (e.g., Vitis HLS) as a separate systems study.
